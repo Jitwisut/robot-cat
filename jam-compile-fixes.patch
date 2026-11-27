@@ -1,0 +1,17 @@
+--- a/jam/include/config.h
++++ b/jam/include/config.h
+@@ -4,2 +4,3 @@
+ #pragma once
++#include <stdint.h>
+
+--- a/jam/src/Display.cpp
++++ b/jam/src/Display.cpp
+@@ -4,2 +4,3 @@
+ #include "Display.h"
++#include <inttypes.h>
+
+@@ -18,3 +19,3 @@
+     uint32_t ms  = runMs % 1000;
+-    _s->printf("[%s] %-12s | Ch:%2d | TX:%2ddBm | Sweep:%4u | %03u.%03us",
++    _s->printf("[%s] %-12s | Ch:%2d | TX:%2ddBm | Sweep:%4u | %03" PRIu32 ".%03" PRIu32 "s",
+                state,
