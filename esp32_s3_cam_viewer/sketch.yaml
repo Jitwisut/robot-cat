@@ -1,0 +1,2 @@
+default_fqbn: esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,FlashMode=qio,CPUFreq=240,PartitionScheme=default,USBMode=hwcdc,CDCOnBoot=default,UploadSpeed=921600,LoopCore=1,EventsCore=1
+default_port: serial:///dev/cu.usbserial-10

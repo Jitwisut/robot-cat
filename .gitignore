@@ -14,3 +14,6 @@ fusion_scripts/V2_Lifter_Stops/V2_Lifter_Stops_report.json
 
 # Isolated V4 print-CAD tools
 .venv-v4-print/
+
+# ESP32 camera Wi-Fi passwords (copy wifi_secrets.example.h)
+esp32_s3_cam_viewer/wifi_secrets.h
