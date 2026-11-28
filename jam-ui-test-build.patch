@@ -1,0 +1,100 @@
+--- a/jam/platformio.ini
++++ b/jam/platformio.ini
+@@ -1 +1,4 @@
++[platformio]
++default_envs = esp32dev_ui_test
++
+ [env:esp32dev]
+@@ -8 +11,12 @@
+     -DCORE_DEBUG_LEVEL=3
++build_src_filter = +<*> -<JammerCoreSim.cpp>
++
++[env:esp32dev_ui_test]
++extends = env:esp32dev
++build_flags = -DJAM_UI_TEST
++build_src_filter =
++    +<main.cpp>
++    +<ButtonHandler.cpp>
++    +<Display.cpp>
++    +<ModeManager.cpp>
++    +<JammerCoreSim.cpp>
+--- a/jam/src/Display.cpp
++++ b/jam/src/Display.cpp
+@@ -22,2 +22,5 @@
+         ? MODE_NAMES[modeIndex] : "???";
++#ifdef JAM_UI_TEST
++    _s->print("[SIM] ");
++#endif
+     _s->printf("[%s] %-12s | Ch:%2d | TX:%2ddBm | Sweep:%4u | %03" PRIu32 ".%03" PRIu32 "s",
+diff --git a/jam/src/JammerCoreSim.cpp b/jam/src/JammerCoreSim.cpp
+new file mode 100644
+--- /dev/null
++++ b/jam/src/JammerCoreSim.cpp
+@@ -0,0 +1,41 @@
++#include "JammerCore.h"
++
++JammerCore::JammerCore() = default;
++JammerCore::~JammerCore() = default;
++
++bool JammerCore::init(uint8_t txPowerDbm) {
++    _txPower = txPowerDbm;
++    return true;
++}
++
++bool JammerCore::stopAll() {
++    bool stopped = true;
++    for (int pending = Serial.available(); pending > 0; --pending) {
++        if (Serial.read() == 'f') stopped = false;
++    }
++    return stopped;
++}
++
++bool JammerCore::setChannel(uint8_t channel) {
++    _channel = channel;
++    return true;
++}
++
++uint8_t JammerCore::getChannel() const { return _channel; }
++uint8_t JammerCore::getTxPower() const { return _txPower; }
++
++void JammerCore::startBeaconJam(uint8_t channel, uint8_t txPower) {
++    _channel = channel;
++    _txPower = txPower;
++}
++
++void JammerCore::startNoiseJam(uint8_t channel, uint8_t txPower, uint16_t, uint16_t) {
++    startBeaconJam(channel, txPower);
++}
++
++void JammerCore::startPulseJam(uint8_t channel, uint8_t txPower, uint16_t, uint16_t) {
++    startBeaconJam(channel, txPower);
++}
++
++void JammerCore::stopBeaconJam() {}
++void JammerCore::stopPulseJam() {}
+--- a/jam/src/ModeManager.cpp
++++ b/jam/src/ModeManager.cpp
+@@ -5,3 +5,3 @@
+ #include <esp_log.h>
+-static const char* TAG = "MODE";
++[[maybe_unused]] static const char* TAG = "MODE";
+
+--- a/jam/src/main.cpp
++++ b/jam/src/main.cpp
+@@ -33,3 +33,8 @@
+     Serial.begin(SERIAL_BAUD);
++#ifdef JAM_UI_TEST
++    Serial.println("\n=== ESP32 UI TEST (RF OFF) ===");
++    Serial.println("Send f over Serial before stopping to simulate a failed stop.");
++#else
+     Serial.println("\n=== ESP32 JAMMER ===");
++#endif
+
+@@ -45,3 +50,7 @@
+     display.showStatus("READY", MODE_IDLE);
++#ifdef JAM_UI_TEST
++    Serial.println("Select a mode with BTN_MODE, then press BTN_PWR to start the simulation.");
++#else
+     Serial.println("Setup complete. Press BTN_PWR to start.");
++#endif
+ }

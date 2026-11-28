@@ -1,0 +1,191 @@
+--- a/jam/src/Display.cpp
++++ b/jam/src/Display.cpp
+@@ -19,6 +19,7 @@
+     uint32_t ms  = runMs % 1000;
++    const auto modeIndex = static_cast<uint8_t>(mode);
++    const char* modeName = modeIndex < sizeof(MODE_NAMES) / sizeof(MODE_NAMES[0])
++        ? MODE_NAMES[modeIndex] : "???";
+     _s->printf("[%s] %-12s | Ch:%2d | TX:%2ddBm | Sweep:%4u | %03" PRIu32 ".%03" PRIu32 "s",
+-               state,
+-               MODE_NAMES[mode] ? MODE_NAMES[mode] : "???",
+-               ch, txPwr, sweepCnt, sec, ms);
++               state, modeName, ch, txPwr, sweepCnt, sec, ms);
+ }
+--- a/jam/src/JammerCore.cpp
++++ b/jam/src/JammerCore.cpp
+@@ -187,3 +187,3 @@
+
+-void JammerCore::stopNoiseJam() {
++bool JammerCore::stopNoiseWorker() {
+     _noiseRun = false;
+@@ -191,2 +191,7 @@
+         vTaskDelay(pdMS_TO_TICKS(5));
++    return _noiseTask == nullptr;
++}
++
++void JammerCore::stopNoiseJam() {
++    stopNoiseWorker();
+     _noiseTask = nullptr;
+@@ -199,2 +204,24 @@
+     _jamming = false;
++}
++
++bool JammerCore::stopAll() {
++    const bool workerStopped = stopNoiseWorker();
++    if (!workerStopped) ESP_LOGE(TAG, "Worker did not stop");
++    if (workerStopped && _espNowUp) {
++        const esp_err_t status = esp_now_deinit();
++        _espNowUp = status != ESP_OK && status != ESP_ERR_ESPNOW_NOT_INIT;
++        if (_espNowUp) ESP_LOGE(TAG, "ESP-NOW shutdown failed: %s", esp_err_to_name(status));
++    }
++
++    const esp_err_t status = esp_wifi_stop();
++    const bool wifiStopped = status == ESP_OK || status == ESP_ERR_WIFI_NOT_INIT ||
++                             status == ESP_ERR_WIFI_NOT_STARTED;
++    if (wifiStopped) {
++        if (status != ESP_ERR_WIFI_NOT_INIT) esp_wifi_set_mode(WIFI_MODE_NULL);
++        _wifiStarted = false;
++    } else {
++        ESP_LOGE(TAG, "WiFi stop failed: %s", esp_err_to_name(status));
++    }
++    _jamming = !workerStopped || _espNowUp || !wifiStopped;
++    return !_jamming;
+ }
+--- a/jam/src/JammerCore.h
++++ b/jam/src/JammerCore.h
+@@ -19,2 +19,3 @@
+     void  shutdown();
++    bool  stopAll();
+
+@@ -45,2 +46,3 @@
+     void  stopWifi();
++    bool  stopNoiseWorker();
+     void  startWifiStaAp(uint8_t ch);   // สำหรับ noise mode: STA (esp_now) + AP (beacon)
+--- a/jam/src/ModeManager.cpp
++++ b/jam/src/ModeManager.cpp
+@@ -16,4 +16,4 @@
+
+-void ModeManager::setMode(JamMode m) {
+-    stop();
++bool ModeManager::setMode(JamMode m) {
++    if (m > MODE_PINPOINT || !stop()) return false;
+     _mode = m;
+@@ -22,15 +22,11 @@
+     ESP_LOGI(TAG, "Mode set: %d", m);
++    return true;
+ }
+
+-void ModeManager::nextMode() {
+-    stop();
+-    _mode = static_cast<JamMode>((_mode + 1) % 8);
+-    _sweepIdx = 0;
+-    _sweepCount = 0;
+-    ESP_LOGI(TAG, "Next mode: %d", _mode);
++bool ModeManager::nextMode() {
++    return setMode(static_cast<JamMode>((_mode + 1) % (MODE_PINPOINT + 1)));
+ }
+
+-void ModeManager::start() {
+-    if (_running) return;
+-    _running   = true;
++bool ModeManager::start() {
++    if (_running || _stopFailed || _mode == MODE_IDLE) return false;
+     _runStart  = millis();
+@@ -66,15 +62,20 @@
+         default:
+-            break;
++            return false;
+     }
++    _running = true;
+     ESP_LOGI(TAG, "JAM START mode=%d", _mode);
++    return true;
+ }
+
+-void ModeManager::stop() {
+-    if (!_running) return;
++bool ModeManager::stop() {
++    if (!_running && !_stopFailed) return true;
+     _running = false;
+     _pulseOn = false;
+-    _core.stopBeaconJam();
+-    _core.stopNoiseJam();
+-    _core.stopPulseJam();
++    _stopFailed = !_core.stopAll();
++    if (_stopFailed) {
++        ESP_LOGE(TAG, "Stop could not be confirmed");
++        return false;
++    }
+     ESP_LOGI(TAG, "JAM STOP");
++    return true;
+ }
+@@ -149,2 +150,3 @@
+ bool ModeManager::isRunning() const { return _running; }
++bool ModeManager::hasStopFailure() const { return _stopFailed; }
+ uint8_t ModeManager::getCurrentChannel() const { return _core.getChannel(); }
+--- a/jam/src/ModeManager.h
++++ b/jam/src/ModeManager.h
+@@ -14,7 +14,7 @@
+     void init();
+-    void setMode(JamMode m);
++    bool setMode(JamMode m);
+     JamMode getMode() const;
+-    void start();
+-    void stop();
+-    void nextMode();
++    bool start();
++    bool stop();
++    bool nextMode();
+     void tick();
+@@ -22,2 +22,3 @@
+     bool     isRunning() const;
++    bool     hasStopFailure() const;
+     uint8_t  getCurrentChannel() const;
+@@ -31,2 +32,3 @@
+     bool        _running    = false;
++    bool        _stopFailed = false;
+     uint32_t    _runStart   = 0;
+--- a/jam/src/main.cpp
++++ b/jam/src/main.cpp
+@@ -53,4 +53,3 @@
+     // Mode button
+-    if (btnMode.wasPressed()) {
+-        modeMgr.nextMode();
++    if (btnMode.wasPressed() && modeMgr.nextMode()) {
+         display.showStatus("MODE CHG", modeMgr.getMode());
+@@ -58,5 +57,3 @@
+     }
+-    if (btnMode.wasLongPressed()) {
+-        modeMgr.stop();
+-        modeMgr.setMode(MODE_IDLE);
++    if (btnMode.wasLongPressed() && modeMgr.setMode(MODE_IDLE)) {
+         display.showStatus("IDLE", MODE_IDLE);
+@@ -67,8 +64,8 @@
+     if (btnPwr.wasPressed()) {
+-        if (modeMgr.isRunning()) {
+-            modeMgr.stop();
+-            display.showStatus("STOPPED", modeMgr.getMode());
+-            Serial.println("JAM STOPPED");
+-        } else {
+-            modeMgr.start();
++        if (modeMgr.isRunning() || modeMgr.hasStopFailure()) {
++            if (modeMgr.stop()) {
++                display.showStatus("STOPPED", modeMgr.getMode());
++                Serial.println("JAM STOPPED");
++            }
++        } else if (modeMgr.start()) {
+             display.showStatus("JAMMING", modeMgr.getMode());
+@@ -77,5 +74,4 @@
+     }
+-    if (btnPwr.wasLongPressed()) {
++    if (btnPwr.wasLongPressed() && modeMgr.stop()) {
+         Serial.println("Long press PWR -> reboot");
+-        modeMgr.stop();
+         ESP.restart();
+@@ -90,4 +86,6 @@
+         lastDisp = millis();
++        const char* state = modeMgr.isRunning() ? "JAM" : "IDLE";
++        if (modeMgr.hasStopFailure()) state = "STOP ERROR";
+         display.showStatus(
+-            modeMgr.isRunning() ? "JAM" : "IDLE",
++            state,
+             modeMgr.getMode(),
